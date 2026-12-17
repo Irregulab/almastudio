@@ -211,8 +211,8 @@ export type { ChangedFile }
 // ------------------------------------------------------------------- fs ----
 
 export const listDir = (
-  root: string, dir: string, showHidden: boolean, respectGitignore: boolean,
-) => invoke<DirEntryInfo[]>('list_dir', { root, dir, showHidden, respectGitignore })
+  root: string, dir: string, showHidden: boolean,
+) => invoke<DirEntryInfo[]>('list_dir', { root, dir, showHidden })
 
 export const readTextFile = (path: string, root?: string) =>
   invoke<FileContent>('read_text_file', { path, root: root ?? null })
@@ -220,8 +220,8 @@ export const readTextFile = (path: string, root?: string) =>
 export const readTextHead = (path: string, root?: string) =>
   invoke<FileContent>('read_text_head', { path, root: root ?? null })
 export const findFiles = (
-  root: string, query: string, limit: number, showHidden: boolean, respectGitignore: boolean,
-) => invoke<DirEntryInfo[]>('find_files', { root, query, limit, showHidden, respectGitignore })
+  root: string, query: string, limit: number, showHidden: boolean,
+) => invoke<DirEntryInfo[]>('find_files', { root, query, limit, showHidden })
 export const dirName = (path: string) => invoke<string>('dir_name', { path })
 export const writeProjectInstructions = (root: string, contents: string) =>
   invoke<string>('write_project_instructions', { root, contents })

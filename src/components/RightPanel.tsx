@@ -589,12 +589,12 @@ function FilesView({
       return
     }
     const id = window.setTimeout(() => {
-      void findFiles(root, q, 300, settings.panel.showHidden, settings.panel.respectGitignore)
+      void findFiles(root, q, 300, settings.panel.showHidden)
         .then(setResults)
         .catch(() => setResults([]))
     }, 160)
     return () => window.clearTimeout(id)
-  }, [filter, root, settings.panel.showHidden, settings.panel.respectGitignore])
+  }, [filter, root, settings.panel.showHidden])
 
   const run = useCallback(
     async (op: Promise<unknown>) => {
@@ -679,7 +679,7 @@ function FilesView({
             <ul className="filelist">
               {results.map((e) => (
                 <li
-                  key={e.path} className="filerow"
+                  key={e.path} className={`filerow${e.ignored ? ' is-ignored' : ''}`}
                   onClick={() => openFileTab({ projectId, root, path: e.rel, preview: true })}
                   onDoubleClick={() => openFileTab({ projectId, root, path: e.rel })}
                   onContextMenu={(ev) => {
@@ -819,9 +819,11 @@ function FilesView({
 }
 
 function TreeNode({
-  projectId, root, dir, depth, name, defaultOpen, revision, command, onContext,
+  projectId, root, dir, depth, name, defaultOpen, revision, command, ignored, onContext,
 }: {
   projectId: string; root: string; dir: string; depth: number
+  /** Gitignored, itself or through a parent folder: shown dimmed. */
+  ignored?: boolean
   name?: string; defaultOpen?: boolean; revision: number
   /** Expand or collapse every folder; `nonce` makes the same command count again. */
   command?: { open: boolean; nonce: number } | null
@@ -850,13 +852,13 @@ function TreeNode({
     if (!open) return
     // `revision` is part of the key so a create/rename/delete anywhere
     // invalidates every expanded directory rather than leaving stale rows.
-    const key = `${dir}|${settings.panel.showHidden}|${settings.panel.respectGitignore}|${revision}`
+    const key = `${dir}|${settings.panel.showHidden}|${revision}`
     if (loadedFor.current === key) return
     loadedFor.current = key
-    void listDir(root, dir, settings.panel.showHidden, settings.panel.respectGitignore)
+    void listDir(root, dir, settings.panel.showHidden)
       .then(setEntries)
       .catch(() => setEntries([]))
-  }, [open, dir, root, revision, settings.panel.showHidden, settings.panel.respectGitignore])
+  }, [open, dir, root, revision, settings.panel.showHidden])
 
   const childDepth = name === undefined ? depth : depth + 1
 
@@ -864,7 +866,7 @@ function TreeNode({
     <>
       {name !== undefined && (
         <button
-          className={`treerow${dropTarget ? ' treerow--drop' : ''}`}
+          className={`treerow${dropTarget ? ' treerow--drop' : ''}${ignored ? ' is-ignored' : ''}`}
           style={{ paddingLeft: 6 + depth * 12 }}
           data-drop-dir={dir}
           onClick={() => setOpen((o) => !o)}
@@ -884,11 +886,11 @@ function TreeNode({
             <TreeNode
               key={e.path} projectId={projectId} root={root} dir={e.path}
               depth={childDepth} name={e.name} revision={revision} command={command}
-              onContext={onContext}
+              ignored={ignored || e.ignored} onContext={onContext}
             />
           ) : (
             <button
-              key={e.path} className="treerow"
+              key={e.path} className={`treerow${ignored || e.ignored ? ' is-ignored' : ''}`}
               style={{ paddingLeft: 6 + childDepth * 12 + 14 }}
               data-drop-dir={dir}
               // A click previews the file, a double click keeps it open, as in VS Code.

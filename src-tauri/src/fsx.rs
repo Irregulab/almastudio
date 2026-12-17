@@ -27,6 +27,8 @@ pub struct DirEntryInfo {
     pub is_dir: bool,
     pub is_symlink: bool,
     pub size: u64,
+    /// Excluded by a gitignore rule. Shown dimmed rather than left out.
+    pub ignored: bool,
 }
 
 fn to_rel(root: &Path, p: &Path) -> String {
@@ -36,51 +38,23 @@ fn to_rel(root: &Path, p: &Path) -> String {
         .replace('\\', "/")
 }
 
-/// The dot entries of `dir` that the gitignore filter dropped. Showing hidden
-/// files is asked for to see `.env` and its kind, which are almost always
-/// gitignored, so a gitignore rule must not hide them again. `.git` stays
-/// out, and so does anything already in `listed`.
-fn ignored_dot_entries(
-    root: &Path,
-    dir: &Path,
-    listed: &HashSet<PathBuf>,
-    dirs_too: bool,
-) -> Vec<DirEntryInfo> {
-    let Ok(read) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    read.flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            let path = e.path();
-            if !name.starts_with('.') || name == ".git" || listed.contains(&path) {
-                return None;
-            }
-            // Not followed through symlinks, as the walker does not follow them.
-            let meta = e.metadata().ok();
-            let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
-            if is_dir && !dirs_too {
-                return None;
-            }
-            Some(DirEntryInfo {
-                rel: to_rel(root, &path),
-                is_symlink: e.file_type().map(|t| t.is_symlink()).unwrap_or(false),
-                size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
-                path: path.to_string_lossy().to_string(),
-                name,
-                is_dir,
-            })
-        })
-        .collect()
+/// A walker over `dir` that skips hidden files unless `show_hidden`, and
+/// gitignored ones only when `gitignore` is set.
+fn walker(dir: &Path, show_hidden: bool, gitignore: bool) -> WalkBuilder {
+    let mut builder = WalkBuilder::new(dir);
+    builder
+        .hidden(!show_hidden)
+        .git_ignore(gitignore)
+        .git_global(gitignore)
+        .git_exclude(gitignore)
+        .ignore(gitignore)
+        .parents(gitignore)
+        .follow_links(false);
+    builder
 }
 
 #[tauri::command]
-pub fn list_dir(
-    root: String,
-    dir: String,
-    show_hidden: bool,
-    respect_gitignore: bool,
-) -> Result<Vec<DirEntryInfo>, String> {
+pub fn list_dir(root: String, dir: String, show_hidden: bool) -> Result<Vec<DirEntryInfo>, String> {
     // `root` is whatever folder the panel is currently inspecting — a project
     // folder, or any other directory a tab was opened in. Canonicalise both
     // sides so that symlinked roots (/tmp on macOS) still compare equal.
@@ -98,19 +72,17 @@ pub fn list_dir(
         return Err(format!("not a directory: {}", dir_path.display()));
     }
 
-    let mut builder = WalkBuilder::new(&dir_path);
-    builder
+    // Gitignored entries are listed too, only marked: a second walk with the
+    // gitignore rules on tells which ones they let through.
+    let kept: HashSet<PathBuf> = walker(&dir_path, show_hidden, true)
         .max_depth(Some(1))
-        .hidden(!show_hidden)
-        .git_ignore(respect_gitignore)
-        .git_global(respect_gitignore)
-        .git_exclude(respect_gitignore)
-        .ignore(respect_gitignore)
-        .parents(respect_gitignore)
-        .follow_links(false);
+        .build()
+        .flatten()
+        .map(|e| e.into_path())
+        .collect();
 
     let mut out = Vec::new();
-    for entry in builder.build().flatten() {
+    for entry in walker(&dir_path, show_hidden, false).max_depth(Some(1)).build().flatten() {
         if entry.depth() == 0 {
             continue;
         }
@@ -126,14 +98,11 @@ pub fn list_dir(
             rel: to_rel(&root_path, &path),
             is_symlink: entry.path_is_symlink(),
             size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
+            ignored: !kept.contains(&path),
             path: path.to_string_lossy().to_string(),
             name,
             is_dir,
         });
-    }
-    if show_hidden && respect_gitignore {
-        let listed: HashSet<PathBuf> = out.iter().map(|e| PathBuf::from(&e.path)).collect();
-        out.extend(ignored_dot_entries(&root_path, &dir_path, &listed, true));
     }
 
     // Directories first, then case-insensitive by name — the ordering people
@@ -217,14 +186,14 @@ pub fn read_text_head(path: String, root: Option<String>) -> Result<FileContent,
 
 /// Fuzzy-ish file finder: substring match on the relative path, ranked so that
 /// filename hits beat directory hits. Bounded so a monorepo cannot hang the UI.
-/// Hidden and gitignored files follow the same settings as the tree.
+/// Hidden files follow the tree's setting. Gitignored files are found and
+/// marked, but gitignored folders (`node_modules`, `target`…) are not entered.
 #[tauri::command]
 pub fn find_files(
     root: String,
     query: String,
     limit: Option<usize>,
     show_hidden: bool,
-    respect_gitignore: bool,
 ) -> Result<Vec<DirEntryInfo>, String> {
     const MAX_DEPTH: usize = 12;
     let root_path = PathBuf::from(&root);
@@ -242,26 +211,31 @@ pub fn find_files(
         }
     };
 
-    let mut hits: Vec<(u8, DirEntryInfo)> = Vec::new();
-    // Folders whose gitignored dot files are gathered once the walk is done.
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    let walker = WalkBuilder::new(&root_path)
-        .hidden(!show_hidden)
-        .git_ignore(respect_gitignore)
-        .git_global(respect_gitignore)
-        .git_exclude(respect_gitignore)
-        .ignore(respect_gitignore)
-        .parents(respect_gitignore)
-        .follow_links(false)
+    // Everything the gitignore rules let through; the rest is ignored.
+    let kept: HashSet<PathBuf> = walker(&root_path, show_hidden, true)
         .max_depth(Some(MAX_DEPTH))
         .filter_entry(|e| e.file_name().to_str() != Some(".git"))
+        .build()
+        .flatten()
+        .map(|e| e.into_path())
+        .collect();
+    let kept = std::sync::Arc::new(kept);
+
+    let mut hits: Vec<(u8, DirEntryInfo)> = Vec::new();
+    let in_kept = kept.clone();
+    let walk = walker(&root_path, show_hidden, false)
+        .max_depth(Some(MAX_DEPTH))
+        .filter_entry(move |e| {
+            if e.file_name().to_str() == Some(".git") {
+                return false;
+            }
+            let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            e.depth() == 0 || !is_dir || in_kept.contains(e.path())
+        })
         .build();
 
-    for entry in walker.flatten() {
+    for entry in walk.flatten() {
         if entry.file_type().map(|t| t.is_dir()).unwrap_or(true) {
-            if show_hidden && respect_gitignore && entry.depth() < MAX_DEPTH {
-                dirs.push(entry.into_path());
-            }
             continue;
         }
         let path = entry.path();
@@ -273,6 +247,7 @@ pub fn find_files(
             rank,
             DirEntryInfo {
                 size: entry.metadata().map(|m| m.len()).unwrap_or(0),
+                ignored: !kept.contains(path),
                 path: path.to_string_lossy().to_string(),
                 is_dir: false,
                 is_symlink: entry.path_is_symlink(),
@@ -282,17 +257,6 @@ pub fn find_files(
         ));
         if hits.len() >= limit * 8 {
             break;
-        }
-    }
-
-    // A file the walk saw but did not match fails `rank` here too, so only
-    // the hits need excluding.
-    let listed: HashSet<PathBuf> = hits.iter().map(|(_, e)| PathBuf::from(&e.path)).collect();
-    for dir in &dirs {
-        for e in ignored_dot_entries(&root_path, dir, &listed, false) {
-            if let Some(rank) = rank(&e.name, &e.rel) {
-                hits.push((rank, e));
-            }
         }
     }
 
@@ -604,9 +568,13 @@ mod tests {
         entries.into_iter().map(|e| e.name).collect()
     }
 
-    fn list(root: &Path, show_hidden: bool, respect_gitignore: bool) -> Vec<String> {
+    fn list(root: &Path, show_hidden: bool) -> Vec<(String, bool)> {
         let root = root.to_string_lossy().to_string();
-        names(list_dir(root, String::new(), show_hidden, respect_gitignore).unwrap())
+        list_dir(root, String::new(), show_hidden)
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.name, e.ignored))
+            .collect()
     }
 
     /// A file over the limit, built from `line`, and its path as a string.
@@ -679,26 +647,35 @@ mod tests {
     }
 
     #[test]
-    fn shows_gitignored_dot_files_but_not_git() {
+    fn lists_gitignored_entries_marked_but_not_git() {
         let dir = project();
-        assert_eq!(list(dir.path(), true, true), [".env", ".gitignore", "main.rs"]);
-        assert_eq!(list(dir.path(), true, false), ["dist", ".env", ".gitignore", "main.rs"]);
-        assert_eq!(list(dir.path(), false, true), ["main.rs"]);
+        let own = |v: &[(&str, bool)]| -> Vec<(String, bool)> {
+            v.iter().map(|(n, i)| (n.to_string(), *i)).collect()
+        };
+        assert_eq!(
+            list(dir.path(), true),
+            own(&[("dist", true), (".env", true), (".gitignore", false), ("main.rs", false)])
+        );
+        assert_eq!(list(dir.path(), false), own(&[("dist", true), ("main.rs", false)]));
     }
 
     #[test]
-    fn finds_gitignored_dot_files_when_hidden_files_are_shown() {
+    fn finds_gitignored_files_but_not_inside_gitignored_folders() {
         let dir = project();
+        fs::write(dir.path().join("api.env"), "").unwrap();
         let root = dir.path().to_string_lossy().to_string();
         let find = |q: &str, show_hidden| {
-            names(find_files(root.clone(), q.into(), None, show_hidden, true).unwrap())
+            let mut v: Vec<(String, bool)> = find_files(root.clone(), q.into(), None, show_hidden)
+                .unwrap()
+                .into_iter()
+                .map(|e| (e.name, e.ignored))
+                .collect();
+            v.sort();
+            v
         };
-        assert_eq!(find("env", true), [".env"]);
-        assert!(find("env", false).is_empty());
+        assert_eq!(find("env", true), [(".env".to_string(), true), ("api.env".to_string(), false)]);
+        assert_eq!(find("env", false), [("api.env".to_string(), false)]);
         assert!(find("app", true).is_empty());
-        let mut all = find("", true);
-        all.sort();
-        assert_eq!(all, [".env", ".gitignore", "main.rs"]);
     }
 
     #[test]

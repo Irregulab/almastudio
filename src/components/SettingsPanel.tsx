@@ -600,13 +600,6 @@ function WorkspaceSection() {
         <Toggle checked={s.panel.showHidden} onChange={(v) => patch('panel', { showHidden: v })} />
       </Field>
 
-      <Field label={t('panel.respectGitignore')} row>
-        <Toggle
-          checked={s.panel.respectGitignore}
-          onChange={(v) => patch('panel', { respectGitignore: v })}
-        />
-      </Field>
-
       <Field label={t('settings.watch')} hint={t('settings.watchHint')} row>
         <Toggle checked={s.panel.watch} onChange={(v) => patch('panel', { watch: v })} />
       </Field>

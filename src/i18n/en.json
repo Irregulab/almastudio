@@ -184,7 +184,6 @@
     "ahead": "{n} ahead",
     "behind": "{n} behind",
     "showHidden": "Show hidden files",
-    "respectGitignore": "Respect .gitignore",
     "emptyFolder": "Empty folder",
     "filterFiles": "Filter files",
     "openFile": "Open file",

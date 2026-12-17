@@ -284,7 +284,6 @@ export interface Settings {
   panel: {
     defaultView: PanelView
     showHidden: boolean
-    respectGitignore: boolean
     watch: boolean
     diffView: 'unified' | 'split'
     contextLines: number
@@ -445,6 +444,8 @@ export interface DirEntryInfo {
   isDir: boolean
   isSymlink: boolean
   size: number
+  /** Excluded by a gitignore rule: shown dimmed. */
+  ignored: boolean
 }
 
 export interface FileContent {

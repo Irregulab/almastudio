@@ -75,7 +75,6 @@ export const DEFAULT_SETTINGS: Settings = {
     defaultView: 'changes',
     // Dotfiles such as .env are part of the project; hiding them is opt-in.
     showHidden: true,
-    respectGitignore: true,
     watch: true,
     diffView: 'unified',
     contextLines: 3,

@@ -245,7 +245,7 @@ fn dispatch(app: &AppHandle, client: u64, method: &str, p: Value) -> Result<Valu
             let f: ListParams = params(p)?;
             let root = resolve_root(&hub, &f.project_id, f.root)?;
             // `list_dir` refuses a folder outside `root` itself.
-            to_value(crate::fsx::list_dir(root, f.dir, true, true)?)
+            to_value(crate::fsx::list_dir(root, f.dir, true)?)
         }
         "fs.read" => {
             let f: ReadParams = params(p)?;
