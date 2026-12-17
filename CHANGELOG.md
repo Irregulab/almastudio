@@ -9,6 +9,15 @@ release cannot be cut without one.
 
 ## [Unreleased]
 
+## [1.13.3] - 2026-12-17
+
+### Changed
+
+- The Files panel shows gitignored files and folders too, slightly dimmed,
+  instead of hiding them; the file filter finds them as well. The
+  "Respect .gitignore" setting is gone: the eye button, which shows or
+  hides dot files, is the only filter left.
+
 ## [1.13.2] - 2026-11-27
 
 ### Added

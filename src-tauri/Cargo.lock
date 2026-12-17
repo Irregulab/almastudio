@@ -69,7 +69,7 @@ dependencies = [
 
 [[package]]
 name = "almastudio"
-version = "1.13.2"
+version = "1.13.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
